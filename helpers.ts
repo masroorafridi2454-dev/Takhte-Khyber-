@@ -1,32 +1,46 @@
-import type { GameState, Piece, PieceType, Side } from '../types';
-import { name, parse } from '../coordinates';
+import type { GameState, Move, MoveKind, Piece } from '../types';
+import { inBoard } from '../coordinates';
+import { landing } from '../protection';
 import { pieceAt } from '../board';
-import { legalMoves } from '../movement';
+import { RULES } from '../config';
 
-export type Spec = [Side, PieceType, string, number?];
+export const mv = (p: Piece, row: number, col: number, kind: MoveKind, dir?: number): Move => ({
+  pieceId: p.id, row, col, kind, dir,
+});
 
-/** Builds a custom position. Kings are added at their home squares unless the list provides them. */
-export function game(list: Spec[], o: { turn?: Side; charges?: Partial<Record<Side, number>>; kingMoved?: boolean } = {}): GameState {
-  const full = [...list];
-  if (!full.some((x) => x[0] === 'W' && x[1] === 'King')) full.push(['W', 'King', 'A1']);
-  if (!full.some((x) => x[0] === 'B' && x[1] === 'King')) full.push(['B', 'King', 'K11']);
-  const pieces: Piece[] = full.map(([side, type, sq, stack], i) => {
-    const [row, col] = parse(sq);
-    return { id: i + 1, side, type, row, col, ...(stack ? { stack } : {}) };
-  });
-  return {
-    pieces, turn: o.turn ?? 'W', nextId: pieces.length + 1,
-    charges: { W: 1, B: 1, ...o.charges }, kingMoved: { W: !!o.kingMoved, B: !!o.kingMoved },
-    history: [], winner: null, winReason: null,
-  };
+export type Dirs = readonly (readonly [number, number])[];
+export const ORTHO: Dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+export const DIAG: Dirs = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+/** Straight-line sliding that stops at the first piece (captures it if legal). */
+export function slide(s: GameState, p: Piece, dirs: Dirs): Move[] {
+  const out: Move[] = [];
+  for (const [dr, dc] of dirs) {
+    let r = p.row + dr;
+    let c = p.col + dc;
+    while (inBoard(r, c)) {
+      const k = landing(s.pieces, p, r, c);
+      if (!k) break;
+      out.push(mv(p, r, c, k));
+      if (k === 'capture') break;
+      r += dr;
+      c += dc;
+    }
+  }
+  return out;
 }
 
-export const at = (s: GameState, sq: string): Piece => {
-  const [r, c] = parse(sq);
-  return pieceAt(s.pieces, r, c)!;
-};
-export const movesOf = (s: GameState, sq: string) => legalMoves(s, at(s, sq));
-export const dests = (s: GameState, sq: string): string[] => movesOf(s, sq).map((m) => name(m.row, m.col)).sort();
-export const list = (str: string): string[] => (str ? str.split(' ').sort() : []);
-export const find = (s: GameState, from: string, to: string, kind?: string) =>
-  movesOf(s, from).find((m) => name(m.row, m.col) === to && (!kind || m.kind === kind));
+/**
+ * Non-straight second-ring squares (offset 2,1 or 1,2): no jumping, so the L-shaped routes to the
+ * square must be empty (see RULES.ringRoutes).
+ */
+export function ringOpen(ps: Piece[], p: Piece, a: number, b: number): boolean {
+  const sa = Math.sign(a);
+  const sb = Math.sign(b);
+  const paths: [number, number][][] =
+    Math.abs(a) === 2
+      ? [[[sa, 0], [2 * sa, 0]], [[0, sb], [sa, sb]]]
+      : [[[0, sb], [0, 2 * sb]], [[sa, 0], [sa, sb]]];
+  const clear = (path: [number, number][]) => path.every(([x, y]) => !pieceAt(ps, p.row + x, p.col + y));
+  return RULES.ringRoutes === 'any' ? paths.some(clear) : paths.every(clear);
+}
