@@ -1,0 +1,7 @@
+# Render.com blueprint: one free web service that serves the game and the game server together.
+services:
+  - type: web
+    name: the-board
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
